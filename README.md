@@ -1,6 +1,6 @@
 # Fractal Lawns
 
-Fractal Lawns is a Python SDK for constructing and analyzing Cartesian products of fractal strings and rendering self-similar rules as images. A black pixel marks a position that falls in a gap on both displayed axes.
+Fractal Lawns is a Python library for constructing and analyzing Cartesian products of one or more fractal strings. It supports exact geometry for continuous open sets and includes a 2D raster renderer for self-similar subdivision rules.
 
 ## Quick start
 
@@ -25,11 +25,13 @@ image.save("mixed-lawn.png")
 
 [More examples with runnable Python and PNG previews](EXAMPLES.md)
 
-## Continuous lawns
+## Analyze a continuous lawn
 
-Build a lawn with one or more open sets as its axes. `IntervalString` takes an iterable of disjoint intervals in physical coordinates. `FractalString.open_set()` places the gaps through a chosen subdivision depth on its own coordinate bounds and yields their intervals on demand. The depth defines a continuous finite stage of the construction independently of image size.
+Use `IntervalString` to supply disjoint open intervals directly or `FractalString.open_set(depth=..., bounds=...)` to generate them from a rule. A lawn can use either kind of open set on each axis. Each rule-backed axis has its own physical bounds and depth. The depth selects a finite stage of the construction, and the intervals are available on demand through `iter_intervals()`.
 
 ```python
+from fractions import Fraction
+
 from fractal_lawns import FractalLawn, FractalString, IntervalString
 
 horizontal = FractalString.cantor().open_set(depth=2, bounds=(-3, 3))
@@ -39,14 +41,26 @@ lawn = FractalLawn((horizontal, vertical))
 assert lawn.contains((0, 5))
 assert lawn.measure() == 10
 assert lawn.boundary_distance((0, 5)) == 1
-assert lawn.inner_tube_contains((0, 5), 1.25)
+epsilon = Fraction(1, 4)
+assert lawn.inner_tube_contains((Fraction(7, 8), 5), epsilon)
+assert lawn.inner_tube_volume(epsilon) == Fraction(65, 12)
 assert lawn.cross_section({1: 5}).contains((0,))
 assert lawn.project((1,)).measure() == 3
 ```
 
-Continuous membership excludes both interval endpoints, including a point shared by touching intervals. Boundary distance requires an interior point. The inner tube includes interior points whose distance is strictly less than `epsilon`, and `inner_tube_volume(epsilon)` returns its exact Lebesgue measure. Geometric operations return `Fraction` for measures and distances.
+Coordinates, endpoints, and tube radii accept finite `int`, `float`, and `Fraction` values. Tube radii must be non-negative. Floats are interpreted from their decimal spelling. Measures and distances are returned as `Fraction`. Continuous membership excludes both interval endpoints, including the point shared by two touching intervals. Use `IntervalString()` for an empty axis.
 
-Cross sections keep the free axes in their original order and return a Boolean when every axis is fixed. Projections keep at least one axis, in the requested order, and preserve emptiness. These operations work from the constituent strings. Use the rule-based `render()` and `contains(point, depth=...)` calls for the existing normalized, half-open behavior.
+| Method | Meaning |
+| --- | --- |
+| `contains(point)` | Tests for membership on every axis in physical coordinates. |
+| `measure()` | Multiplies the lengths of the constituent open sets. |
+| `boundary_distance(point)` | Takes the smallest axis distance for an interior point. Raises `ValueError` for exterior or boundary points. |
+| `inner_tube_contains(point, epsilon)` | Tests for interior points at a distance strictly less than `epsilon`. |
+| `inner_tube_volume(epsilon)` | Subtracts the volume of the portion at least `epsilon` from the boundary from the lawn's total measure. |
+| `cross_section({axis: coordinate})` | Fixes coordinates and keeps the free axes in their original order. Fixing every axis returns a Boolean. |
+| `project(axes)` | Keeps one or more axes in the requested order. The projection of an empty lawn is empty. |
+
+The lawn stores its constituent strings and computes each measure from one-dimensional lengths. For tube volume, an interval of length `length` contributes `max(length - 2 * epsilon, 0)` to its axis's remaining length. The product of those axis lengths gives the volume to subtract. These calculations are independent of image resolution.
 
 ## Where to start in the code
 
@@ -130,7 +144,7 @@ assert list(cantor.gap_mask(9, depth=2)) == [0, 1, 0, 1, 1, 1, 0, 1, 0]
 
 A rule-based `FractalLawn` stores `FractalString` rules in axis order. `contains(point, depth=...)` checks a point with one coordinate per axis and returns `True` when every coordinate lies in a gap. That makes the lawn the Cartesian product of the axis gap sets.
 
-`render((width, height), depth=..., axes=(0, 1))` takes two distinct zero-based axis indices in horizontal and vertical order. On a lawn with more than two axes, the image uses only the two selected rules. The same rule object at the same pixel count shares a mask within a render.
+`render((width, height), depth=..., axes=(0, 1))` takes two distinct zero-based axis indices in horizontal and vertical order. It samples the selected subdivision rules in normalized coordinates using the half-open endpoint convention. On a lawn with more than two axes, the image uses only the two selected rules. The same rule object at the same pixel count shares a mask within a render.
 
 ```python
 lawn_3d = FractalLawn((asymmetric, cantor, figure_2_1))
@@ -148,3 +162,5 @@ The subdivision work is driven by the two sets of sampled centers. At high depth
 ```sh
 python -m unittest discover -s tests
 ```
+
+The [continuous tests](tests/test_continuous.py) cover membership in dimensions 1 through 10, exact geometric quantities, and coordinate operations. The [rendering tests](tests/test_rendering.py) compare all four example PNGs pixel for pixel and cover endpoint ties, axis order, and odd widths.

@@ -1,6 +1,6 @@
 # Fractal Lawns
 
-Fractal Lawns is a Python SDK for creating images from multidimensional self-similar fractal strings. Each axis has its own subdivision rule. A black pixel marks a position that falls in a gap on both displayed axes.
+Fractal Lawns is a Python library for constructing and analyzing Cartesian products of one or more fractal strings. It supports exact geometry for continuous open sets and includes a 2D raster renderer for self-similar subdivision rules.
 
 ## Quick start
 
@@ -25,13 +25,52 @@ image.save("mixed-lawn.png")
 
 [More examples with runnable Python and PNG previews](EXAMPLES.md)
 
+## Analyze a continuous lawn
+
+Use `IntervalString` to supply disjoint open intervals directly or `FractalString.open_set(depth=..., bounds=...)` to generate them from a rule. A lawn can use either kind of open set on each axis. Each rule-backed axis has its own physical bounds and depth. The depth selects a finite stage of the construction, and the intervals are available on demand through `iter_intervals()`.
+
+```python
+from fractions import Fraction
+
+from fractal_lawns import FractalLawn, FractalString, IntervalString
+
+horizontal = FractalString.cantor().open_set(depth=2, bounds=(-3, 3))
+vertical = IntervalString(((4, 7),))
+lawn = FractalLawn((horizontal, vertical))
+
+assert lawn.contains((0, 5))
+assert lawn.measure() == 10
+assert lawn.boundary_distance((0, 5)) == 1
+epsilon = Fraction(1, 4)
+assert lawn.inner_tube_contains((Fraction(7, 8), 5), epsilon)
+assert lawn.inner_tube_volume(epsilon) == Fraction(65, 12)
+assert lawn.cross_section({1: 5}).contains((0,))
+assert lawn.project((1,)).measure() == 3
+```
+
+Coordinates, endpoints, and tube radii accept finite `int`, `float`, and `Fraction` values. Tube radii must be non-negative. Floats are interpreted from their decimal spelling. Measures and distances are returned as `Fraction`. Continuous membership excludes both interval endpoints, including the point shared by two touching intervals. Use `IntervalString()` for an empty axis.
+
+| Method | Meaning |
+| --- | --- |
+| `contains(point)` | Tests for membership on every axis in physical coordinates. |
+| `measure()` | Multiplies the lengths of the constituent open sets. |
+| `boundary_distance(point)` | Takes the smallest axis distance for an interior point. Raises `ValueError` for exterior or boundary points. |
+| `inner_tube_contains(point, epsilon)` | Tests for interior points at a distance strictly less than `epsilon`. |
+| `inner_tube_volume(epsilon)` | Subtracts the volume of the portion at least `epsilon` from the boundary from the lawn's total measure. |
+| `cross_section({axis: coordinate})` | Fixes coordinates and keeps the free axes in their original order. Fixing every axis returns a Boolean. |
+| `project(axes)` | Keeps one or more axes in the requested order. The projection of an empty lawn is empty. |
+
+The lawn stores its constituent strings and computes each measure from one-dimensional lengths. For tube volume, an interval of length `length` contributes `max(length - 2 * epsilon, 0)` to its axis's remaining length. The product of those axis lengths gives the volume to subtract. These calculations are independent of image resolution.
+
 ## Where to start in the code
 
 | File | What to read |
 | --- | --- |
 | [`fractal_lawns/string.py`](fractal_lawns/string.py) | Start with `Segment` and `FractalString.__post_init__`. They define and compile the rule. Then read `is_gap` and `_is_gap_at` for a single point, followed by `gap_mask` for a full axis. |
-| [`fractal_lawns/lawn.py`](fractal_lawns/lawn.py) | `FractalLawn.contains` applies the point test across all axes. `FractalLawn.render` samples two axes and assembles the image. |
-| [`fractal_lawns/__init__.py`](fractal_lawns/__init__.py) | The package exports `Segment`, `FractalString`, and `FractalLawn`. |
+| [`fractal_lawns/interval.py`](fractal_lawns/interval.py) | `IntervalString` indexes explicit open components and provides one-dimensional continuous operations. |
+| [`fractal_lawns/lawn.py`](fractal_lawns/lawn.py) | `FractalLawn` evaluates continuous operations across the axes. `FractalLawn.render` samples two selected rules and passes their masks to the raster renderer. |
+| [`fractal_lawns/_raster.py`](fractal_lawns/_raster.py) | The raster renderer packs two sampled masks into a 1-bit Pillow image. |
+| [`fractal_lawns/__init__.py`](fractal_lawns/__init__.py) | The package exports `Segment`, `FractalString`, `IntervalString`, and `FractalLawn`. |
 | [`tests/test_fractal_lawns.py`](tests/test_fractal_lawns.py) | Read the Cantor test for a small mask, the Figure 2.1 test for Lapidus's exact gap positions, and the expanded-interval test for an independent implementation of the same sampling rule. |
 
 ## The data model
@@ -103,9 +142,9 @@ assert list(cantor.gap_mask(9, depth=2)) == [0, 1, 0, 1, 1, 1, 0, 1, 0]
 
 ## From axis masks to a lawn image
 
-A `FractalLawn` stores two or more `FractalString` rules in axis order. `contains(point, depth=...)` checks a point with one coordinate per axis and returns `True` when every coordinate lies in a gap. That makes the lawn the Cartesian product of the axis gap sets.
+A rule-based `FractalLawn` stores `FractalString` rules in axis order. `contains(point, depth=...)` checks a point with one coordinate per axis and returns `True` when every coordinate lies in a gap. That makes the lawn the Cartesian product of the axis gap sets.
 
-`render((width, height), depth=..., axes=(0, 1))` takes two distinct zero-based axis indices in horizontal and vertical order. On a lawn with more than two axes, the image uses only the two selected rules. The same rule object at the same pixel count shares a mask within a render.
+`render((width, height), depth=..., axes=(0, 1))` takes two distinct zero-based axis indices in horizontal and vertical order. It samples the selected subdivision rules in normalized coordinates using the half-open endpoint convention. On a lawn with more than two axes, the image uses only the two selected rules. The same rule object at the same pixel count shares a mask within a render.
 
 ```python
 lawn_3d = FractalLawn((asymmetric, cantor, figure_2_1))
@@ -123,3 +162,5 @@ The subdivision work is driven by the two sets of sampled centers. At high depth
 ```sh
 python -m unittest discover -s tests
 ```
+
+The [continuous tests](tests/test_continuous.py) cover membership in dimensions 1 through 10, exact geometric quantities, and coordinate operations. The [rendering tests](tests/test_rendering.py) compare all four example PNGs pixel for pixel and cover endpoint ties, axis order, and odd widths.

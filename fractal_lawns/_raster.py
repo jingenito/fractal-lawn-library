@@ -1,0 +1,20 @@
+"""Pack two sampled gap masks into a black-and-white Pillow image."""
+
+from PIL import Image
+
+_MASK_TO_GRAY = bytes.maketrans(b"\x00\x01", b"\xff\x00")
+
+
+def render_2d(x_mask: bytes, y_mask: bytes) -> Image.Image:
+    """Render horizontal and vertical masks with a black pixel where both are 1."""
+    width = len(x_mask)
+    size = (width, len(y_mask))
+    if 1 not in x_mask or 1 not in y_mask:
+        return Image.new("1", size, 1)
+
+    # Every row is either the same horizontal pattern or entirely white.
+    axis_row = Image.frombytes("L", (width, 1), x_mask.translate(_MASK_TO_GRAY))
+    gap_row = axis_row.convert("1", dither=Image.Dither.NONE).tobytes()
+    blank_row = b"\xff" * len(gap_row)
+    packed_rows = b"".join(gap_row if is_gap else blank_row for is_gap in y_mask)
+    return Image.frombytes("1", size, packed_rows)

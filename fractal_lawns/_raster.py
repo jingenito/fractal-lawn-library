@@ -1,19 +1,28 @@
-"""Pack two sampled gap masks into a black-and-white Pillow image."""
+"""Pack a two-axis Boolean tensor into a black-and-white Pillow image."""
 
-from PIL import Image
+from typing import TYPE_CHECKING
+
+from .tensor import FactorizedTensor
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 _MASK_TO_GRAY = bytes.maketrans(b"\x00\x01", b"\xff\x00")
 
 
-def render_2d(x_mask: bytes, y_mask: bytes) -> Image.Image:
-    """Render horizontal and vertical masks with a black pixel where both are 1."""
-    width = len(x_mask)
-    size = (width, len(y_mask))
-    if 1 not in x_mask or 1 not in y_mask:
+def render_2d(tensor: FactorizedTensor) -> "Image.Image":
+    """Render a tensor whose axes are ordered horizontal, then vertical."""
+    from PIL import Image
+
+    size = tensor.shape
+    if len(size) != 2 or 0 in size:
+        raise ValueError("Rendering requires two nonempty grid axes.")
+    if not tensor.has_true_entries:
         return Image.new("1", size, 1)
 
     # Every row is either the same horizontal pattern or entirely white.
-    axis_row = Image.frombytes("L", (width, 1), x_mask.translate(_MASK_TO_GRAY))
+    x_mask, y_mask = tensor._factors
+    axis_row = Image.frombytes("L", (size[0], 1), bytes(x_mask).translate(_MASK_TO_GRAY))
     gap_row = axis_row.convert("1", dither=Image.Dither.NONE).tobytes()
     blank_row = b"\xff" * len(gap_row)
     packed_rows = b"".join(gap_row if is_gap else blank_row for is_gap in y_mask)

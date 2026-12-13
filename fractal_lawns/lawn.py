@@ -6,8 +6,11 @@ from fractions import Fraction
 from math import prod
 from typing import TYPE_CHECKING, cast
 
+from ._raster import render_2d
 from .interval import IntervalString, _OpenString, _Scalar, _fraction, _tube_radius
+from .sampling import GridAxis, _sample_axes
 from .string import FractalString, _position, _validate_depth
+from .tensor import FactorizedTensor
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -136,12 +139,14 @@ class FractalLawn:
             projected = (IntervalString(), *projected[1:])
         return FractalLawn(projected)
 
+    def sample(self, grid: Sequence[GridAxis]) -> FactorizedTensor:
+        """Sample the continuous lawn at the cell centers of a factorized grid."""
+        return _sample_axes(self._open_axes(), grid)
+
     def render(
         self, size: tuple[int, int], *, depth: int, axes: tuple[int, int] = (0, 1)
     ) -> "Image.Image":
         """Render two zero-based axes as a black-and-white Pillow image."""
-        from ._raster import render_2d
-
         width, height = size
         horizontal, vertical = axes
         if (type(horizontal) is not int or type(vertical) is not int or horizontal == vertical
@@ -152,4 +157,4 @@ class FractalLawn:
         x_axis, y_axis = rules[horizontal], rules[vertical]
         x_mask = x_axis.gap_mask(width, depth=depth)
         y_mask = x_mask if x_axis is y_axis and width == height else y_axis.gap_mask(height, depth=depth)
-        return render_2d(x_mask, y_mask)
+        return render_2d(FactorizedTensor._from_factors((x_mask, y_mask)))

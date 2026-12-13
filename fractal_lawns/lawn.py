@@ -7,6 +7,7 @@ from math import prod
 from typing import TYPE_CHECKING, cast
 
 from ._raster import render_2d
+from .affine import AffineSection
 from .interval import IntervalString, _OpenString, _Scalar, _fraction, _tube_radius
 from .sampling import GridAxis, _sample_axes
 from .string import FractalString, _position, _validate_depth
@@ -138,6 +139,10 @@ class FractalLawn:
         if any(factor.is_empty for factor in factors) and all(not factor.is_empty for factor in projected):
             projected = (IntervalString(), *projected[1:])
         return FractalLawn(projected)
+
+    def affine_section(self, origin: Sequence[_Scalar], basis: Sequence[Sequence[_Scalar]]) -> AffineSection:
+        """View the continuous lawn along the affine span of the given basis vectors."""
+        return AffineSection(self, origin, basis)
 
     def sample(self, grid: Sequence[GridAxis]) -> FactorizedTensor:
         """Sample the continuous lawn at the cell centers of a factorized grid."""

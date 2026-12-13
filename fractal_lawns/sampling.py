@@ -57,16 +57,19 @@ def _sample_axis(axis: _OpenString, grid: GridAxis) -> bytes:
     return bytes(mask)
 
 
-def _sample_axes(axes: tuple[_OpenString, ...], grid: Sequence[GridAxis]) -> FactorizedTensor:
+def _grid_specs(grid: Sequence[GridAxis], dimension: int) -> tuple[GridAxis, ...]:
     specs = tuple(grid)
-    if len(specs) != len(axes):
-        raise ValueError("The grid needs one GridAxis per lawn axis.")
+    if len(specs) != dimension:
+        raise ValueError("The grid needs one GridAxis per sampled axis.")
     if not all(isinstance(spec, GridAxis) for spec in specs):
         raise TypeError("Each grid axis must be a GridAxis.")
+    return specs
 
+
+def _sample_axes(axes: tuple[_OpenString, ...], grid: Sequence[GridAxis]) -> FactorizedTensor:
     sampled: dict[tuple[int, GridAxis], bytes] = {}
     factors = []
-    for axis, spec in zip(axes, specs):
+    for axis, spec in zip(axes, _grid_specs(grid, len(axes))):
         key = (id(axis), spec)
         if key not in sampled:
             sampled[key] = _sample_axis(axis, spec)

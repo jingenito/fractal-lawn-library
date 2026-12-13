@@ -87,6 +87,26 @@ The tensor stores one Boolean byte per axis sample and reuses the buffer when th
 
 `render_2d()` accepts two axes with positive sample counts in horizontal and vertical order. Slice a higher-dimensional tensor down to two axes to render it. The legacy `FractalLawn.render()` method also uses the packed-row renderer and keeps the original half-open rule sampling.
 
+## Sample an oblique section
+
+Use `affine_section(origin, basis)` to describe a line, plane, or higher-dimensional section in physical coordinates. The basis vectors must be linearly independent. Each parameter multiplies the corresponding basis vector, and the sum is added to the origin. `map_point()` returns the resulting lawn coordinates, and `contains()` tests the source lawn at that point.
+
+```python
+from fractal_lawns import FractalLawn, FractalString, GridAxis, render_2d
+
+cantor_axis = FractalString.cantor().open_set(depth=3, bounds=(-1, 1))
+source = FractalLawn((cantor_axis,) * 3)
+section = source.affine_section(origin=(0, 0, 0), basis=((1, 1, 0), (1, -1, 1)))
+assert section.map_point((1, 2)) == (3, -1, 2)
+assert section.contains((0, 0))
+
+grid = (GridAxis(121, (-1, 1)), GridAxis(81, (-1, 1)))
+image = render_2d(section.sample(grid))
+image.save("oblique-cantor-section.png")
+```
+
+Section sampling uses the same exact cell-center grids in parameter coordinates. When each ambient coordinate depends on at most one parameter, sampling returns a `FactorizedTensor`. Coupled maps return a lazy view with the same indexing, slicing, and budgeted `materialize()` methods. A coupled view stores ranges and evaluates requested points against the original strings. Rendering a coupled view evaluates each pixel and packs the output directly into a 1-bit image.
+
 ## Where to start in the code
 
 | File | What to read |
@@ -96,7 +116,8 @@ The tensor stores one Boolean byte per axis sample and reuses the buffer when th
 | [`fractal_lawns/lawn.py`](fractal_lawns/lawn.py) | `FractalLawn` evaluates continuous operations across the axes. `FractalLawn.render` samples two selected rules and passes their masks to the raster renderer. |
 | [`fractal_lawns/sampling.py`](fractal_lawns/sampling.py) | `GridAxis` defines exact sampling windows and cell centers. |
 | [`fractal_lawns/tensor.py`](fractal_lawns/tensor.py) | `FactorizedTensor` stores the axis buffers and implements slicing and dense conversion. |
-| [`fractal_lawns/_raster.py`](fractal_lawns/_raster.py) | `render_2d` packs a two-axis tensor into a 1-bit Pillow image. |
+| [`fractal_lawns/affine.py`](fractal_lawns/affine.py) | `AffineSection` maps parameter points into a source lawn and samples sections. |
+| [`fractal_lawns/_raster.py`](fractal_lawns/_raster.py) | `render_2d` packs a two-axis sampled view into a 1-bit Pillow image. |
 | [`tests/test_fractal_lawns.py`](tests/test_fractal_lawns.py) | Read the Cantor test for a small mask, the Figure 2.1 test for Lapidus's exact gap positions, and the expanded-interval test for an independent implementation of the same sampling rule. |
 
 ## The data model
@@ -190,3 +211,5 @@ python -m unittest discover -s tests
 ```
 
 The [continuous tests](tests/test_continuous.py) cover membership in dimensions 1 through 10, exact geometric quantities, and coordinate operations. The [sampling tests](tests/test_sampling.py) compare lazy products and slices with dense output and exercise a ten-axis grid. The [rendering tests](tests/test_rendering.py) compare all four example PNGs pixel for pixel and cover endpoint ties, axis order, and odd widths.
+
+The [affine section tests](tests/test_affine.py) cover exact mappings, reflected axes, lazy coupled grids, and oblique PNG output.

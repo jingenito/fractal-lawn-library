@@ -1,1 +1,125 @@
-# fractal-lawn-library
+# Fractal Lawns
+
+Fractal Lawns is a Python SDK for creating images from multidimensional self-similar fractal strings. Each axis has its own subdivision rule. A black pixel marks a position that falls in a gap on both displayed axes.
+
+## Quick start
+
+Install from the project directory with Python 3.10 or newer.
+
+```sh
+python -m pip install .
+```
+
+```python
+from fractal_lawns import FractalLawn, FractalString, Segment
+
+asymmetric = FractalString((Segment.keep(2), Segment.gap(1), Segment.keep(1)))
+cantor = FractalString.cantor()
+lawn = FractalLawn((asymmetric, cantor))
+
+image = lawn.render((1200, 800), depth=5)
+image.save("mixed-lawn.png")
+```
+
+![Mixed lawn with an asymmetric horizontal rule and a Cantor vertical rule](examples/mixed-lawn.png)
+
+[More examples with runnable Python and PNG previews](EXAMPLES.md)
+
+## Where to start in the code
+
+| File | What to read |
+| --- | --- |
+| [`fractal_lawns/string.py`](fractal_lawns/string.py) | Start with `Segment` and `FractalString.__post_init__`. They define and compile the rule. Then read `is_gap` and `_is_gap_at` for a single point, followed by `gap_mask` for a full axis. |
+| [`fractal_lawns/lawn.py`](fractal_lawns/lawn.py) | `FractalLawn.contains` applies the point test across all axes. `FractalLawn.render` samples two axes and assembles the image. |
+| [`fractal_lawns/__init__.py`](fractal_lawns/__init__.py) | The package exports `Segment`, `FractalString`, and `FractalLawn`. |
+| [`tests/test_fractal_lawns.py`](tests/test_fractal_lawns.py) | Read the Cantor test for a small mask, the Figure 2.1 test for Lapidus's exact gap positions, and the expanded-interval test for an independent implementation of the same sampling rule. |
+
+## The data model
+
+Each `FractalString` stores a single ordered subdivision rule on the normalized interval `[0, 1)`. `Segment.keep(weight)` marks a child interval that receives the whole rule again. `Segment.gap(weight)` marks a gap that stays in the string at every later depth. Depth `0` applies the rule zero times, so the axis has no gaps. Depth `1` applies it once to the whole interval. Depth `2` repeats it inside each piece kept at depth `1`.
+
+Weights are positive and relative. For `keep(2), gap(1), keep(1)`, the total weight is `4`, so the intervals run from `0` to `1/2`, from `1/2` to `3/4`, and from `3/4` to `1`. At depth `2`, the gap in the first retained piece runs from `1/4` to `3/8`, since the original gap is scaled by `1/2`. The original gap from `1/2` to `3/4` persists.
+
+`Segment.__post_init__` converts each weight to a `Fraction`. Integers and fractions are exact inputs. A float is read from its decimal spelling. For an exact third, use `Fraction(1, 3)` or give all three segments the same integer weight.
+
+`FractalString.__post_init__` converts the weights to common integer units using the least common multiple of the denominators, then reduces the units by their greatest common divisor. It stores their cumulative sums in `_stops`. For weights `(2, 1, 1)`, `_stops` is `(2, 3, 4)`. Each entry is a right endpoint in rule units and the final entry is the total weight. `_has_gaps` gives the samplers a quick exit for a rule made entirely of retained pieces. The rule is immutable and independent of image size and depth.
+
+## Lapidus's construction
+
+In Figure 2.1 of section 2.1, the four retained pieces have relative lengths `1/4`, `1/6`, `1/6`, and `1/6`. Two gaps of length `1/8` separate the first three pieces. Multiplying by 24 gives this rule for the SDK.
+
+```python
+figure_2_1 = FractalString((
+    Segment.keep(6), Segment.gap(3), Segment.keep(4),
+    Segment.gap(3), Segment.keep(4), Segment.keep(4),
+))
+```
+
+The last two retained pieces touch and are subdivided independently. At depth `1` the gaps are `[1/4, 3/8)` and `[13/24, 2/3)`. At depth `2` the `1/4`-length piece contributes two gaps of length `1/32`, and the three `1/6`-length pieces contribute six gaps of length `1/48`. The book describes open gaps. The SDK uses half-open intervals for sampling, so an exact interior boundary belongs to the piece on its right. [Photograph of Figure 2.1](context_images/20261210_211826.jpg)
+
+## Following one point with `is_gap`
+
+`is_gap(position, depth=...)` checks that the position is in `[0, 1)` and passes its fraction to `_is_gap_at`. The private method follows the one branch containing the point. At each step it does three things.
+
+1. Multiply the point by `total`, the last entry of `_stops`. If the point is `numerator / denominator`, the scaled point is `scaled / denominator`, where `scaled = numerator * total`.
+2. Use `bisect_right(_stops, scaled // denominator)` to find the first stop strictly beyond the scaled point. The stops are integers, so searching with the floor gives the same index as searching with the fraction. Return `True` when the selected segment is a gap.
+3. If the segment is retained, map the point into the child's local `[0, 1)` coordinates. For a segment starting at `start` with width `width` in rule units, the new position is `(scaled - start * denominator) / (width * denominator)`. Repeat with one less level left.
+
+If the new fraction equals the old fraction, the point will keep selecting the same retained segment and the method returns `False` early. Reaching the depth limit also returns `False`.
+
+For the Cantor rule, `1/6` is within the left third. Inside that third it maps to `1/2`, the center of the next gap.
+
+```python
+from fractions import Fraction
+
+assert cantor.is_gap(Fraction(1, 6), depth=1) is False
+assert cantor.is_gap(Fraction(1, 6), depth=2) is True
+```
+
+## Sampling an axis with `gap_mask`
+
+`gap_mask(pixels, depth=...)` returns one byte per pixel. `pixels` must be a positive integer and `depth` must be a non-negative integer. A byte of `1` means the center lies in a gap by the requested depth. Pixel `i` is sampled at `x = (2*i + 1) / (2*pixels)`. A gap can fall entirely between pixel centers at a given resolution.
+
+The method walks intervals with a stack and uses a slice assignment to fill every pixel center in a gap at once. A stack entry is `(start, span, denominator, first, last, remaining)`.
+
+| Field | Meaning |
+| --- | --- |
+| `start`, `span`, `denominator` | The interval starts at `start / denominator` and has length `span / denominator` in the transformed pixel coordinates below. |
+| `first`, `last` | The half-open range `[first, last)` of pixel indices whose centers lie inside the interval. |
+| `remaining` | How many times the rule can still be applied inside the interval. |
+
+The coordinate transform `z = 2*pixels*x - 1` puts the centers at `z = 0, 2, 4, ...`. The full root interval begins at `z = -1` and has length `2*pixels`, which explains the initial stack entry `(-1, 2*pixels, 1, 0, pixels, depth)`.
+
+For each child, multiply the parent's denominator by `total` to put its boundaries on the same integer scale. A rule stop `stop` marks the fraction `stop / total` across the parent. In code, the right boundary has numerator `child_end = start * total + span * stop` over `child_denominator = denominator * total`. The first pixel center at or beyond that boundary is at index `ceil(child_end / (2 * child_denominator))`. The code computes the ceiling with integer addition and floor division. The resulting `end` is exclusive, so a center lying exactly at the boundary goes to the next child.
+
+As the loop moves left to right, it updates `first` and `child_start` to the end of the previous child. A child with `first == end` is skipped. A gap fills `mask[first:end]`. A retained child with levels left goes on the stack. When a popped interval contains exactly one center, the sampler maps that center into the interval with `(2 * first * denominator - start) / span` and uses `_is_gap_at` for the remaining levels.
+
+For a nine-pixel Cantor mask, the root starts at `-1`, has a span of `18`, and uses stops `(1, 2, 3)`. For the first child, `child_end = -1 * 3 + 18 * 1 = 15`, so `end = (15 + 5) // 6 = 3`. The next two stops give indices `6` and `9`. The middle child is a gap, so the loop fills `mask[3:6]` immediately. At depth `2`, the outer children each contribute one additional gap pixel, at indices `1` and `7`.
+
+```python
+assert list(cantor.gap_mask(9, depth=1)) == [0, 0, 0, 1, 1, 1, 0, 0, 0]
+assert list(cantor.gap_mask(9, depth=2)) == [0, 1, 0, 1, 1, 1, 0, 1, 0]
+```
+
+## From axis masks to a lawn image
+
+A `FractalLawn` stores two or more `FractalString` rules in axis order. `contains(point, depth=...)` checks a point with one coordinate per axis and returns `True` when every coordinate lies in a gap. That makes the lawn the Cartesian product of the axis gap sets.
+
+`render((width, height), depth=..., axes=(0, 1))` takes two distinct zero-based axis indices in horizontal and vertical order. On a lawn with more than two axes, the image uses only the two selected rules. The same rule object at the same pixel count shares a mask within a render.
+
+```python
+lawn_3d = FractalLawn((asymmetric, cantor, figure_2_1))
+assert lawn_3d.contains((0.625, 0.5, 0.3), depth=1)
+side_view = lawn_3d.render((320, 240), depth=2, axes=(2, 1))
+assert side_view.size == (320, 240)
+```
+
+Every pixel is black exactly when `x_mask[column]` and `y_mask[row]` are both `1`. The whole image therefore uses two row patterns. If either mask has no gap pixels, `render` returns a white image immediately. Otherwise it translates `x_mask` from gap flags to grayscale values (`1` maps to black, `0` to white), packs the row into Pillow mode `"1"`, and creates a second packed row of all white pixels. For each byte of `y_mask`, it selects the horizontal pattern for `1` or the white row for `0`. Pillow reads the joined rows into the returned 1-bit image.
+
+The subdivision work is driven by the two sets of sampled centers. At high depths the complete interval tree can grow exponentially, while pruning discards branches off the sample grid. Pixel assembly uses `ceil(width / 8) * height` bytes of packed row data before Pillow decodes the image. PNG encoding happens when you call `image.save(...)`.
+
+## Tests
+
+```sh
+python -m unittest discover -s tests
+```

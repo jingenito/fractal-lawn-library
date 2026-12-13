@@ -7,16 +7,29 @@ from .tensor import FactorizedTensor
 if TYPE_CHECKING:
     from PIL import Image
 
+    from .affine import _AffineSamples
+
 _MASK_TO_GRAY = bytes.maketrans(b"\x00\x01", b"\xff\x00")
 
 
-def render_2d(tensor: FactorizedTensor) -> "Image.Image":
-    """Render a tensor whose axes are ordered horizontal, then vertical."""
+def render_2d(tensor: "FactorizedTensor | _AffineSamples") -> "Image.Image":
+    """Render a sampled view whose axes are ordered horizontal, then vertical."""
     from PIL import Image
 
     size = tensor.shape
     if len(size) != 2 or 0 in size:
         raise ValueError("Rendering requires two nonempty grid axes.")
+    if not isinstance(tensor, FactorizedTensor):
+        width, height = size
+        stride = (width + 7) // 8
+        packed = bytearray(stride * height)
+        for row in range(height):
+            offset = row * stride
+            for column in range(width):
+                if not tensor[column, row]:
+                    packed[offset + column // 8] |= 0x80 >> (column % 8)
+        return Image.frombytes("1", size, bytes(packed))
+
     if not tensor.has_true_entries:
         return Image.new("1", size, 1)
 

@@ -7,6 +7,27 @@ from sys import maxsize
 
 _Mask = bytes | memoryview
 _Selector = int | slice
+_Key = _Selector | tuple[_Selector, ...]
+
+
+def _selectors(key: _Key, dimension: int) -> tuple[_Selector, ...]:
+    selectors = key if isinstance(key, tuple) else (key,)
+    if len(selectors) > dimension:
+        raise IndexError("Too many indices for the tensor.")
+    if any(type(selector) is not int and not isinstance(selector, slice) for selector in selectors):
+        raise TypeError("Tensor indices must be integers or slices.")
+    return selectors
+
+
+def _dense_count(shape: tuple[int, ...], max_entries: int) -> int:
+    if type(max_entries) is not int or max_entries < 0:
+        raise ValueError("max_entries must be a non-negative integer.")
+    count = prod(shape)
+    if count > max_entries:
+        raise ValueError("The dense tensor exceeds the max_entries budget.")
+    if count > maxsize:
+        raise ValueError("The dense tensor exceeds Python's maximum byte length.")
+    return count
 
 
 @dataclass(frozen=True, slots=True, init=False, eq=False, repr=False)
@@ -50,22 +71,17 @@ class FactorizedTensor:
         """Return whether the tensor contains any true entry."""
         return self._active and all(1 in mask for mask in self._factors)
 
-    def __getitem__(self, key: _Selector | tuple[_Selector, ...]) -> "bool | FactorizedTensor":
+    def __getitem__(self, key: _Key) -> "bool | FactorizedTensor":
         """Index an entry or form a view, leaving trailing axes whole by default."""
-        selectors = key if isinstance(key, tuple) else (key,)
-        if len(selectors) > len(self._factors):
-            raise IndexError("Too many indices for the tensor.")
-
+        selectors = _selectors(key, len(self._factors))
         factors: list[_Mask] = []
         active = self._active
         for selector, mask in zip(selectors, self._factors):
             if isinstance(selector, slice):
                 factors.append(memoryview(mask)[selector])
-            elif type(selector) is int:
+            else:
                 value = mask[selector]
                 active = active and bool(value)
-            else:
-                raise TypeError("Tensor indices must be integers or slices.")
 
         factors.extend(self._factors[len(selectors):])
         if not factors:
@@ -74,13 +90,7 @@ class FactorizedTensor:
 
     def materialize(self, *, max_entries: int) -> bytes:
         """Return dense row-major bytes after checking the caller's entry budget."""
-        if type(max_entries) is not int or max_entries < 0:
-            raise ValueError("max_entries must be a non-negative integer.")
-        count = prod(self.shape)
-        if count > max_entries:
-            raise ValueError("The dense tensor exceeds the max_entries budget.")
-        if count > maxsize:
-            raise ValueError("The dense tensor exceeds Python's maximum byte length.")
+        count = _dense_count(self.shape, max_entries)
         if count == 0 or not self.has_true_entries:
             return bytes(count)
 

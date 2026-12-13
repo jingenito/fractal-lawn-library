@@ -62,6 +62,31 @@ Coordinates, endpoints, and tube radii accept finite `int`, `float`, and `Fracti
 
 The lawn stores its constituent strings and computes each measure from one-dimensional lengths. For tube volume, an interval of length `length` contributes `max(length - 2 * epsilon, 0)` to its axis's remaining length. The product of those axis lengths gives the volume to subtract. These calculations are independent of image resolution.
 
+## Sample and render a continuous lawn
+
+Give `lawn.sample()` one `GridAxis(count, bounds)` per continuous factor. Each grid uses exact uniform cell centers and can have its own resolution and sampling window. Grid bounds specify where to sample in physical coordinates. The open intervals continue to exclude their endpoints.
+
+```python
+from fractal_lawns import GridAxis, render_2d
+
+grid = (GridAxis(9, (-3, 3)), GridAxis(5, (3, 8)))
+samples = lawn.sample(grid)
+assert samples.shape == (9, 5)
+assert samples[4, 2]
+
+region = samples[2:7, 1:4]
+assert region.shape == (5, 3)
+image = render_2d(region)
+assert image.size == (5, 3)
+assert len(region.materialize(max_entries=15)) == 15
+```
+
+Integer indices fix axes and slices keep rectangular regions, including stepped and reversed views. Omitted trailing selectors keep those axes whole. Views share the original axis buffers, and fixing a zero entry makes the entire view zero. An axis with an empty slice has length zero.
+
+The tensor stores one Boolean byte per axis sample and reuses the buffer when the same source factor and grid are sampled more than once. For axis counts `m₁, …, mₙ`, mask storage is at most their sum. `materialize(max_entries=...)` checks the product of the counts against the supplied budget before allocating dense bytes in row-major order, with the last axis varying fastest.
+
+`render_2d()` accepts two axes with positive sample counts in horizontal and vertical order. Slice a higher-dimensional tensor down to two axes to render it. The legacy `FractalLawn.render()` method also uses the packed-row renderer and keeps the original half-open rule sampling.
+
 ## Where to start in the code
 
 | File | What to read |
@@ -69,8 +94,9 @@ The lawn stores its constituent strings and computes each measure from one-dimen
 | [`fractal_lawns/string.py`](fractal_lawns/string.py) | Start with `Segment` and `FractalString.__post_init__`. They define and compile the rule. Then read `is_gap` and `_is_gap_at` for a single point, followed by `gap_mask` for a full axis. |
 | [`fractal_lawns/interval.py`](fractal_lawns/interval.py) | `IntervalString` indexes explicit open components and provides one-dimensional continuous operations. |
 | [`fractal_lawns/lawn.py`](fractal_lawns/lawn.py) | `FractalLawn` evaluates continuous operations across the axes. `FractalLawn.render` samples two selected rules and passes their masks to the raster renderer. |
-| [`fractal_lawns/_raster.py`](fractal_lawns/_raster.py) | The raster renderer packs two sampled masks into a 1-bit Pillow image. |
-| [`fractal_lawns/__init__.py`](fractal_lawns/__init__.py) | The package exports `Segment`, `FractalString`, `IntervalString`, and `FractalLawn`. |
+| [`fractal_lawns/sampling.py`](fractal_lawns/sampling.py) | `GridAxis` defines exact sampling windows and cell centers. |
+| [`fractal_lawns/tensor.py`](fractal_lawns/tensor.py) | `FactorizedTensor` stores the axis buffers and implements slicing and dense conversion. |
+| [`fractal_lawns/_raster.py`](fractal_lawns/_raster.py) | `render_2d` packs a two-axis tensor into a 1-bit Pillow image. |
 | [`tests/test_fractal_lawns.py`](tests/test_fractal_lawns.py) | Read the Cantor test for a small mask, the Figure 2.1 test for Lapidus's exact gap positions, and the expanded-interval test for an independent implementation of the same sampling rule. |
 
 ## The data model
@@ -163,4 +189,4 @@ The subdivision work is driven by the two sets of sampled centers. At high depth
 python -m unittest discover -s tests
 ```
 
-The [continuous tests](tests/test_continuous.py) cover membership in dimensions 1 through 10, exact geometric quantities, and coordinate operations. The [rendering tests](tests/test_rendering.py) compare all four example PNGs pixel for pixel and cover endpoint ties, axis order, and odd widths.
+The [continuous tests](tests/test_continuous.py) cover membership in dimensions 1 through 10, exact geometric quantities, and coordinate operations. The [sampling tests](tests/test_sampling.py) compare lazy products and slices with dense output and exercise a ten-axis grid. The [rendering tests](tests/test_rendering.py) compare all four example PNGs pixel for pixel and cover endpoint ties, axis order, and odd widths.
